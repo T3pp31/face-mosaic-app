@@ -43,8 +43,10 @@ function applyPixelMosaic(
   h: number,
   mosaicScale: number,
 ): void {
-  const smallW = Math.max(1, Math.floor(w * mosaicScale))
-  const smallH = Math.max(1, Math.floor(h * mosaicScale))
+  // mosaicScale が極小の場合 floor(w * mosaicScale) が 0 になるため、
+  // 一時 canvas のサイズは必ず 1px 以上にクランプする（0 は InvalidStateError の原因）
+  const smallW = Math.max(1, Math.round(w * mosaicScale))
+  const smallH = Math.max(1, Math.round(h * mosaicScale))
 
   const temp = document.createElement('canvas')
   temp.width = smallW
@@ -80,15 +82,35 @@ export function drawImageWithMosaic(
   mosaicScale: number = MOSAIC_SCALE,
   paddingRatio: number = BBOX_PADDING_RATIO,
 ): void {
+  if (!Number.isFinite(mosaicScale) || mosaicScale <= 0) {
+    throw new Error(
+      `Invalid mosaicScale: ${mosaicScale}. It must be a finite number greater than 0.`,
+    )
+  }
+
   const width = getSourceWidth(image)
   const height = getSourceHeight(image)
 
-  canvas.width = width
-  canvas.height = height
+  // canvas.width/height への代入は値が同一でもバックストア再確保と
+  // 描画コンテキスト状態の初期化を引き起こすため、サイズが変化した場合のみ行う
+  let sizeChanged = false
+  if (canvas.width !== width) {
+    canvas.width = width
+    sizeChanged = true
+  }
+  if (canvas.height !== height) {
+    canvas.height = height
+    sizeChanged = true
+  }
 
   const ctx = canvas.getContext('2d')
   if (ctx === null) {
     throw new Error('Failed to get 2D context from canvas')
+  }
+
+  // サイズ変更時はコンテキスト状態が初期化されるため、明示的に再適用する
+  if (sizeChanged) {
+    ctx.imageSmoothingEnabled = false
   }
 
   ctx.clearRect(0, 0, width, height)
@@ -114,7 +136,16 @@ export function drawImageWithMosaic(
     const h = y2Clipped - y
 
     // 幅または高さが 0 以下の場合はスキップ
+    // （パディング後の領域が 0 に丸まる極小の顔でも一時 canvas を生成しない）
     if (w <= 0 || h <= 0) {
+      continue
+    }
+
+    // 極小の顔でも mosaicScale 由来の一時 canvas は最低 1x1 を保証する
+    // （applyPixelMosaic 側でもクランプしているが、ここで明示的に検証する）
+    const smallW = Math.max(1, Math.round(w * mosaicScale))
+    const smallH = Math.max(1, Math.round(h * mosaicScale))
+    if (smallW < 1 || smallH < 1) {
       continue
     }
 
